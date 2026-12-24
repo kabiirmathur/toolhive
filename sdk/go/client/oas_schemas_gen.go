@@ -71,6 +71,14 @@ type AuditConfig struct {
 	// +kubebuilder:default=16
 	// +optional.
 	MaxDelegationDepth OptInt `json:"maxDelegationDepth"`
+	// RecordApplicationErrorMessage controls whether the message of a detected
+	// JSON-RPC error is recorded, as jsonrpc_error_message. The server writes that
+	// text, and it can echo request arguments or credentials. When false, the
+	// application_error outcome and jsonrpc_error_code are still recorded.
+	// Defaults to true when unset.
+	// +kubebuilder:default=true
+	// +optional.
+	RecordApplicationErrorMessage OptBool `json:"recordApplicationErrorMessage"`
 }
 
 // GetComponent returns the value of Component.
@@ -123,6 +131,11 @@ func (s *AuditConfig) GetMaxDelegationDepth() OptInt {
 	return s.MaxDelegationDepth
 }
 
+// GetRecordApplicationErrorMessage returns the value of RecordApplicationErrorMessage.
+func (s *AuditConfig) GetRecordApplicationErrorMessage() OptBool {
+	return s.RecordApplicationErrorMessage
+}
+
 // SetComponent sets the value of Component.
 func (s *AuditConfig) SetComponent(val OptString) {
 	s.Component = val
@@ -171,6 +184,11 @@ func (s *AuditConfig) SetMaxDataSize(val OptInt) {
 // SetMaxDelegationDepth sets the value of MaxDelegationDepth.
 func (s *AuditConfig) SetMaxDelegationDepth(val OptInt) {
 	s.MaxDelegationDepth = val
+}
+
+// SetRecordApplicationErrorMessage sets the value of RecordApplicationErrorMessage.
+func (s *AuditConfig) SetRecordApplicationErrorMessage(val OptBool) {
+	s.RecordApplicationErrorMessage = val
 }
 
 // Ref: #/components/schemas/AuthAWSSTSConfig

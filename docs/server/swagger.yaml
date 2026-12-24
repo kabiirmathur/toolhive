@@ -73,6 +73,16 @@ components:
             +kubebuilder:default=16
             +optional
           type: integer
+        recordApplicationErrorMessage:
+          description: |-
+            RecordApplicationErrorMessage controls whether the message of a detected
+            JSON-RPC error is recorded, as jsonrpc_error_message. The server writes that
+            text, and it can echo request arguments or credentials. When false, the
+            application_error outcome and jsonrpc_error_code are still recorded.
+            Defaults to true when unset.
+            +kubebuilder:default=true
+            +optional
+          type: boolean
       type: object
     auth.TokenValidatorConfig:
       properties:

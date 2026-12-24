@@ -800,6 +800,8 @@ thv run --transport sse --name my-server --audit-config audit.json my-image:late
 | `includeRequestData` | bool | No | `false` | Include request body in audit logs |
 | `includeResponseData` | bool | No | `false` | Include response body in audit logs |
 | `maxDataSize` | int | No | `1024` | Maximum bytes to capture for request/response data |
+| `detectApplicationErrors` | bool | No | `true` | Record a JSON-RPC error in a 2xx response with outcome `application_error` instead of `success` |
+| `recordApplicationErrorMessage` | bool | No | `true` | Record the message of such an error. It is the server's own text, which can echo request arguments or credentials; `false` keeps the outcome and the error code without it |
 
 **Important Notes**:
 - `excludeEventTypes` takes precedence over `eventTypes`
@@ -978,7 +980,8 @@ mode writes the differences described in
   `application_error`). `application_error` marks a 2xx response whose JSON-RPC
   body has a top-level `error` object; it is controlled by
   `detectApplicationErrors` (on by default) and adds `jsonrpc_error_code` and
-  `jsonrpc_error_message` (cut to 256 bytes) to `metadata.extra`. Detection
+  `jsonrpc_error_message` (cut to 256 bytes, and left out when
+  `recordApplicationErrorMessage` is `false`) to `metadata.extra`. Detection
   reads the first 512 bytes of the response, independent of
   `includeResponseData` and `maxDataSize`: an error is found whenever the
   `error` key and the opening `{` of its object fall within them, and the code

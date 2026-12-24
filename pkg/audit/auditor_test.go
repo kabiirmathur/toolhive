@@ -1576,6 +1576,62 @@ func TestMiddlewareTruncatesJSONRPCErrorMessageOnRuneBoundary(t *testing.T) {
 	assert.Equal(t, prefix, extra["jsonrpc_error_message"])
 }
 
+// TestMiddlewareRecordApplicationErrorMessage covers
+// recordApplicationErrorMessage: the server's error text is recorded unless it
+// is false, and the outcome and the error code are recorded either way. A
+// streamed answer follows the same setting as a JSON one.
+func TestMiddlewareRecordApplicationErrorMessage(t *testing.T) {
+	t.Parallel()
+
+	const errorMessage = "unknown customer ada@example.com"
+
+	tests := []struct {
+		name        string
+		config      string
+		streamed    bool
+		wantMessage bool
+	}{
+		{name: "unset", config: `{}`, wantMessage: true},
+		{name: "true", config: `{"recordApplicationErrorMessage":true}`, wantMessage: true},
+		{name: "false", config: `{"recordApplicationErrorMessage":false}`, wantMessage: false},
+		{name: "unset, streamed", config: `{}`, streamed: true, wantMessage: true},
+		{name: "false, streamed", config: `{"recordApplicationErrorMessage":false}`, streamed: true, wantMessage: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			config, err := LoadFromReader(strings.NewReader(tt.config))
+			require.NoError(t, err)
+			auditor, logBuf := newBufferAuditorWithConfig(t, config)
+			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				body := `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"` + errorMessage + `"}}`
+				if tt.streamed {
+					w.Header().Set("Content-Type", "text/event-stream")
+					body = "event: message\ndata: " + body + "\n\n"
+				}
+				_, err := w.Write([]byte(body))
+				require.NoError(t, err)
+			})
+
+			auditor.Middleware(handler).ServeHTTP(httptest.NewRecorder(), newToolsCallRequest())
+
+			events := decodeAuditEvents(t, logBuf)
+			require.Len(t, events, 1)
+			assert.Equal(t, OutcomeApplicationError, events[0]["outcome"])
+			extra, ok := events[0]["metadata"].(map[string]any)["extra"].(map[string]any)
+			require.True(t, ok, "metadata.extra missing")
+			assert.EqualValues(t, -32602, extra["jsonrpc_error_code"])
+			if tt.wantMessage {
+				assert.Equal(t, errorMessage, extra["jsonrpc_error_message"])
+			} else {
+				assert.NotContains(t, extra, "jsonrpc_error_message")
+				assert.NotContains(t, logBuf.String(), errorMessage)
+			}
+		})
+	}
+}
+
 func TestAuditLoggerLevelFormat(t *testing.T) {
 	t.Parallel()
 

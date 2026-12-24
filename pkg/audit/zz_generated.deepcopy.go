@@ -40,6 +40,11 @@ func (in *Config) DeepCopyInto(out *Config) {
 		*out = new(bool)
 		**out = **in
 	}
+	if in.RecordApplicationErrorMessage != nil {
+		in, out := &in.RecordApplicationErrorMessage, &out.RecordApplicationErrorMessage
+		*out = new(bool)
+		**out = **in
+	}
 	if in.MaxDelegationDepth != nil {
 		in, out := &in.MaxDelegationDepth, &out.MaxDelegationDepth
 		*out = new(int)

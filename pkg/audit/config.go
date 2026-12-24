@@ -50,6 +50,14 @@ type Config struct {
 	// +kubebuilder:default=true
 	// +optional
 	DetectApplicationErrors *bool `json:"detectApplicationErrors,omitempty" yaml:"detectApplicationErrors,omitempty"`
+	// RecordApplicationErrorMessage controls whether the message of a detected
+	// JSON-RPC error is recorded, as jsonrpc_error_message. The server writes that
+	// text, and it can echo request arguments or credentials. When false, the
+	// application_error outcome and jsonrpc_error_code are still recorded.
+	// Defaults to true when unset.
+	// +kubebuilder:default=true
+	// +optional
+	RecordApplicationErrorMessage *bool `json:"recordApplicationErrorMessage,omitempty" yaml:"recordApplicationErrorMessage,omitempty"` //nolint:lll
 	// MaxDataSize limits the size of request/response data included in audit logs (in bytes).
 	// +kubebuilder:default=1024
 	// +optional
@@ -108,6 +116,7 @@ func DefaultConfig() *Config {
 		// audit.DefaultMaxDelegationDepth (16) through MaxDelegationDepthOrDefault.
 		// Setting a pointer here would be persisted into the run configs built
 		// from this default and freeze the value there.
+		// RecordApplicationErrorMessage is left nil for the same reason.
 	}
 }
 
@@ -118,6 +127,16 @@ func (c *Config) ShouldDetectApplicationErrors() bool {
 		return true
 	}
 	return *c.DetectApplicationErrors
+}
+
+// ShouldRecordApplicationErrorMessage returns whether the message of a detected
+// JSON-RPC error is recorded. Defaults to true when RecordApplicationErrorMessage
+// is nil.
+func (c *Config) ShouldRecordApplicationErrorMessage() bool {
+	if c.RecordApplicationErrorMessage == nil {
+		return true
+	}
+	return *c.RecordApplicationErrorMessage
 }
 
 // MaxDelegationDepthOrDefault returns the configured cap on RFC 8693

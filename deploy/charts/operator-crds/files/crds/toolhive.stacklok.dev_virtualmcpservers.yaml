@@ -3478,6 +3478,15 @@ spec:
                           truncated (marked with truncated=true). Defaults to 16 when unset.
                         minimum: 1
                         type: integer
+                      recordApplicationErrorMessage:
+                        default: true
+                        description: |-
+                          RecordApplicationErrorMessage controls whether the message of a detected
+                          JSON-RPC error is recorded, as jsonrpc_error_message. The server writes that
+                          text, and it can echo request arguments or credentials. When false, the
+                          application_error outcome and jsonrpc_error_code are still recorded.
+                          Defaults to true when unset.
+                        type: boolean
                     type: object
                   backends:
                     description: |-
@@ -10229,6 +10238,15 @@ spec:
                           truncated (marked with truncated=true). Defaults to 16 when unset.
                         minimum: 1
                         type: integer
+                      recordApplicationErrorMessage:
+                        default: true
+                        description: |-
+                          RecordApplicationErrorMessage controls whether the message of a detected
+                          JSON-RPC error is recorded, as jsonrpc_error_message. The server writes that
+                          text, and it can echo request arguments or credentials. When false, the
+                          application_error outcome and jsonrpc_error_code are still recorded.
+                          Defaults to true when unset.
+                        type: boolean
                     type: object
                   backends:
                     description: |-

@@ -89,19 +89,26 @@ func (s *AuditConfig) encodeFields(e *jx.Encoder) {
 			s.MaxDelegationDepth.Encode(e)
 		}
 	}
+	{
+		if s.RecordApplicationErrorMessage.Set {
+			e.FieldStart("recordApplicationErrorMessage")
+			s.RecordApplicationErrorMessage.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfAuditConfig = [10]string{
-	0: "component",
-	1: "detectApplicationErrors",
-	2: "enabled",
-	3: "eventTypes",
-	4: "excludeEventTypes",
-	5: "includeRequestData",
-	6: "includeResponseData",
-	7: "logFile",
-	8: "maxDataSize",
-	9: "maxDelegationDepth",
+var jsonFieldsNameOfAuditConfig = [11]string{
+	0:  "component",
+	1:  "detectApplicationErrors",
+	2:  "enabled",
+	3:  "eventTypes",
+	4:  "excludeEventTypes",
+	5:  "includeRequestData",
+	6:  "includeResponseData",
+	7:  "logFile",
+	8:  "maxDataSize",
+	9:  "maxDelegationDepth",
+	10: "recordApplicationErrorMessage",
 }
 
 // Decode decodes AuditConfig from json.
@@ -229,6 +236,16 @@ func (s *AuditConfig) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"maxDelegationDepth\"")
+			}
+		case "recordApplicationErrorMessage":
+			if err := func() error {
+				s.RecordApplicationErrorMessage.Reset()
+				if err := s.RecordApplicationErrorMessage.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"recordApplicationErrorMessage\"")
 			}
 		default:
 			return d.Skip()

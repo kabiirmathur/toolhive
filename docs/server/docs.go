@@ -57,6 +57,10 @@ const docTemplate = `{
                     "maxDelegationDepth": {
                         "description": "MaxDelegationDepth caps how many nested RFC 8693 \"act\" entries are\nrecorded in an audit event's delegation chain. Deeper chains are\ntruncated (marked with truncated=true). Defaults to 16 when unset.\n+kubebuilder:validation:Minimum=1\n+kubebuilder:default=16\n+optional",
                         "type": "integer"
+                    },
+                    "recordApplicationErrorMessage": {
+                        "description": "RecordApplicationErrorMessage controls whether the message of a detected\nJSON-RPC error is recorded, as jsonrpc_error_message. The server writes that\ntext, and it can echo request arguments or credentials. When false, the\napplication_error outcome and jsonrpc_error_code are still recorded.\nDefaults to true when unset.\n+kubebuilder:default=true\n+optional",
+                        "type": "boolean"
                     }
                 },
                 "type": "object"
