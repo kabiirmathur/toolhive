@@ -1,0 +1,83 @@
+# Runs the checks for this change on GitHub's free runners. It stays in the fork:
+# the branch without the prove/ prefix is the one to open a pull request from.
+name: prove
+
+on:
+  push:
+    branches: ["prove/**"]
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM: https://github.com/stacklok/toolhive
+  BASE: 651f3fe6aaac6a77c608fc207ff128709ae5381a
+  NEW_TESTS: ^(TestMiddlewareOrder_SameOnBothPaths|TestToolFilterRunsInsideAuthentication)$
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  with-the-fix:
+    name: Tests pass with the fix
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build everything
+        run: go build ./...
+      - name: The new tests
+        run: go test ./pkg/runner/ -run "$NEW_TESTS" -race -count=1 -v
+      - name: The order again with usage metrics on, which a CI environment turns off
+        run: env -u CI -u GITHUB_ACTIONS go test ./pkg/runner/ -run TestMiddlewareOrder_SameOnBothPaths -count=1 -v
+      - name: The packages around them
+        run: go test ./pkg/runner/... ./pkg/api/... ./pkg/workloads/... ./cmd/thv/app/... -race -count=1
+
+  without-the-fix:
+    name: The new tests fail without the fix
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Put the code back as it is on main, and keep the new tests
+        run: |
+          git fetch --depth=1 "$UPSTREAM" "$BASE"
+          git checkout FETCH_HEAD -- pkg/runner/config_builder.go
+          # Two older calls in the test file go back to the arguments main takes.
+          sed -i '/addCoreMiddlewares(mws/s/"", nil, nil)/"", false)/' pkg/runner/config_builder_test.go
+          git diff HEAD --stat
+      - name: Run the new tests, which must fail
+        run: |
+          env -u CI -u GITHUB_ACTIONS go test ./pkg/runner/ -run "$NEW_TESTS" -count=1 2>&1 | tee out.txt || true
+          grep -e '--- FAIL: TestMiddlewareOrder_SameOnBothPaths' out.txt
+          grep -e '--- FAIL: TestToolFilterRunsInsideAuthentication/caller_without_a_token' out.txt
+          grep -e '--- FAIL: TestToolFilterRunsInsideAuthentication/authenticated_caller' out.txt
+
+  lint:
+    uses: ./.github/workflows/lint.yml
+
+  codegen:
+    uses: ./.github/workflows/verify-gen.yml
+
+  docs:
+    uses: ./.github/workflows/verify-docgen.yml
+
+  license-headers:
+    uses: ./.github/workflows/license-headers.yml
+
+  spellcheck:
+    uses: ./.github/workflows/spellcheck.yml
+
+  sdk:
+    uses: ./.github/workflows/sdk-go.yml
