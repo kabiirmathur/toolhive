@@ -22,6 +22,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/stacklok/toolhive/pkg/audit"
+	"github.com/stacklok/toolhive/pkg/auth"
 	"github.com/stacklok/toolhive/pkg/authz/authorizers"
 	"github.com/stacklok/toolhive/pkg/authz/authorizers/cedar"
 	"github.com/stacklok/toolhive/pkg/transport/proxy/transparent"
@@ -29,14 +30,21 @@ import (
 	statusesmocks "github.com/stacklok/toolhive/pkg/workloads/statuses/mocks"
 )
 
-// buildRunnerMiddlewareChain populates the middleware configs for runConfig,
-// instantiates the middlewares through the runner factories (the same path the
-// proxyrunner takes), and wraps final with them in the order the proxies apply
-// them (reverse slice order, so index 0 is the outermost wrapper).
+// buildRunnerMiddlewareChain populates the middleware configs for runConfig and
+// wraps final with them (see wrapWithMiddlewares).
 func buildRunnerMiddlewareChain(t *testing.T, runConfig *RunConfig, final http.Handler) http.Handler {
 	t.Helper()
 
 	require.NoError(t, PopulateMiddlewareConfigs(runConfig))
+	return wrapWithMiddlewares(t, runConfig, final)
+}
+
+// wrapWithMiddlewares instantiates runConfig's middlewares through the runner
+// factories (the same path the proxyrunner takes), and wraps final with them in
+// the order the proxies apply them (reverse slice order, so index 0 is the
+// outermost wrapper).
+func wrapWithMiddlewares(t *testing.T, runConfig *RunConfig, final http.Handler) http.Handler {
+	t.Helper()
 
 	ctrl := gomock.NewController(t)
 	t.Cleanup(ctrl.Finish)
@@ -172,6 +180,72 @@ func TestAuthzDecisionIsAudited(t *testing.T) {
 			assert.Equal(t, "mcp_tool_call", event["type"],
 				"the parsed MCP method must drive the audit event type")
 			assert.Equal(t, tt.wantOutcome, event["outcome"])
+		})
+	}
+}
+
+// TestToolFilterRunsInsideAuthentication calls a tool that --tools leaves out,
+// through the chain thv run builds. Authentication comes first: it answers a
+// caller without a token, and when the filter answers, audit knows the caller.
+func TestToolFilterRunsInsideAuthentication(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name          string
+		oidcConfig    *auth.TokenValidatorConfig // nil signs every caller in as the local user
+		wantStatus    int
+		wantAnonymous bool
+	}{
+		{
+			name:          "caller without a token gets 401",
+			oidcConfig:    &auth.TokenValidatorConfig{Issuer: "https://issuer.example.com", Audience: "test"},
+			wantStatus:    http.StatusUnauthorized,
+			wantAnonymous: true,
+		},
+		{
+			name:       "authenticated caller gets the filter's answer and is named in the audit event",
+			wantStatus: http.StatusOK,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			auditLogPath := filepath.Join(t.TempDir(), "audit.log")
+			auditConfig, err := json.Marshal(audit.Config{LogFile: auditLogPath})
+			require.NoError(t, err)
+			auditConfigPath := filepath.Join(t.TempDir(), "audit.json")
+			require.NoError(t, os.WriteFile(auditConfigPath, auditConfig, 0600))
+
+			builder := &runConfigBuilder{config: NewRunConfig()}
+			require.NoError(t, WithMiddlewareFromFlags(
+				tt.oidcConfig,
+				nil,                      // tokenExchangeConfig
+				[]string{"allowed_tool"}, // toolsFilter
+				nil,                      // toolsOverride
+				nil,                      // telemetryConfig
+				"",                       // authzConfigPath
+				true,                     // enableAudit
+				auditConfigPath,
+				"test-server",
+				"streamable-http",
+				true, // disableUsageMetrics
+			)(builder))
+			handler := wrapWithMiddlewares(t, builder.config, http.NotFoundHandler())
+
+			reqBody := `{"jsonrpc":"2.0","method":"tools/call","id":1,"params":{"name":"hidden_tool","arguments":{}}}`
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(reqBody))
+			req.Header.Set("Content-Type", "application/json")
+			rr := httptest.NewRecorder()
+			handler.ServeHTTP(rr, req)
+
+			assert.Equal(t, tt.wantStatus, rr.Code, "response body: %s", rr.Body.String())
+			events := readAuditEvents(t, auditLogPath)
+			require.Len(t, events, 1, "exactly one audit event must be emitted")
+			subjects, ok := events[0]["subjects"].(map[string]any)
+			require.True(t, ok)
+			assert.Equal(t, tt.wantAnonymous, subjects["user"] == "anonymous", "audited user: %v", subjects["user"])
 		})
 	}
 }

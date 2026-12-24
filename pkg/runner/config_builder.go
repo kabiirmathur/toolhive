@@ -39,7 +39,6 @@ import (
 	"github.com/stacklok/toolhive/pkg/telemetry"
 	"github.com/stacklok/toolhive/pkg/transport"
 	"github.com/stacklok/toolhive/pkg/transport/types"
-	"github.com/stacklok/toolhive/pkg/usagemetrics"
 	"github.com/stacklok/toolhive/pkg/webhook"
 )
 
@@ -801,6 +800,9 @@ func WithMiddlewareFromFlags(
 		// We should avoid doing this and a better pattern would be to let the
 		// actual proxy determine the order of application of middlewares, since
 		// the types of middleware are known at compile time.
+		//
+		// Until then, keep the order PopulateMiddlewareConfigs uses:
+		// TestMiddlewareOrder_SameOnBothPaths compares the two.
 
 		// Audit middleware (if enabled) goes first so it is the outermost
 		// wrapper after the body-limit prepended in runner.Run: every request
@@ -811,10 +813,8 @@ func WithMiddlewareFromFlags(
 		// the holder carriers (auth.IdentityHolder, mcp.ParsedRequestHolder).
 		middlewareConfigs = addAuditMiddleware(middlewareConfigs, enableAudit, auditConfigPath, serverName, transportType)
 
-		// Add tool filter middlewares
-		middlewareConfigs = addToolFilterMiddlewares(middlewareConfigs, toolsFilter, toolsOverride)
-
-		// Add core middlewares (always present)
+		// Add core middlewares (always present), with the tool filters inside
+		// authentication so that only authenticated requests reach them
 		embeddedAuthServerIssuer := func() string {
 			if b.config.EmbeddedAuthServerConfig != nil {
 				return b.config.EmbeddedAuthServerConfig.Issuer
@@ -826,7 +826,8 @@ func WithMiddlewareFromFlags(
 			oidcConfig,
 			tokenExchangeConfig,
 			embeddedAuthServerIssuer,
-			disableUsageMetrics,
+			toolsFilter,
+			toolsOverride,
 		)
 
 		// Add the instructions middleware inside the MCP parser that
@@ -846,11 +847,10 @@ func WithMiddlewareFromFlags(
 
 		// NOTE: AWS STS middleware is NOT added here because it is only configured
 		// through the operator path via PopulateMiddlewareConfigs(), not via CLI flags.
-		//
-		// NOTE: addCoreMiddlewares also injects usage metrics before webhook insertion here,
-		// which differs slightly from PopulateMiddlewareConfigs where usage metrics is added
-		// after webhooks. Mutating webhooks cannot change the JSON-RPC method, so both
-		// paths count the same tool calls. The broader ordering TODO remains to unify these paths.
+
+		// Add telemetry outside the webhooks, so that the request span covers
+		// them and requests they deny are recorded too
+		middlewareConfigs = addTelemetryMiddleware(middlewareConfigs, telemetryConfig, serverName, transportType)
 
 		// Add Mutating webhooks before Validating webhooks
 		middlewareConfigs, err = addMutatingWebhookMiddleware(middlewareConfigs, b.config)
@@ -864,10 +864,15 @@ func WithMiddlewareFromFlags(
 			return err
 		}
 
-		// Add optional middlewares. Audit was added at the top of the chain
-		// so authorization denials (403) still produce an audit event with
+		// Add usage metrics
+		middlewareConfigs, err = addUsageMetricsMiddleware(middlewareConfigs, disableUsageMetrics)
+		if err != nil {
+			return err
+		}
+
+		// Add authorization. Audit was added at the top of the chain so
+		// authorization denials (403) still produce an audit event with
 		// outcome "denied".
-		middlewareConfigs = addTelemetryMiddleware(middlewareConfigs, telemetryConfig, serverName, transportType)
 		var authzErr error
 		middlewareConfigs, authzErr = addAuthzMiddleware(middlewareConfigs, authzConfigPath, b.config.EmbeddedAuthServerConfig)
 		if authzErr != nil {
@@ -976,13 +981,16 @@ func addToolFilterMiddlewares(
 	return middlewareConfigs
 }
 
-// addCoreMiddlewares adds core middlewares that are always present
+// addCoreMiddlewares adds the core middlewares that are always present,
+// authentication and the MCP parser, and between them the token exchange and
+// tool filter middlewares when they are configured
 func addCoreMiddlewares(
 	middlewareConfigs []types.MiddlewareConfig,
 	oidcConfig *auth.TokenValidatorConfig,
 	tokenExchangeConfig *tokenexchange.Config,
 	embeddedAuthServerIssuer string,
-	disableUsageMetrics bool,
+	toolsFilter []string,
+	toolsOverride map[string]ToolOverride,
 ) []types.MiddlewareConfig {
 	// Authentication middleware (always present)
 	authParams := auth.MiddlewareParams{
@@ -1005,18 +1013,13 @@ func addCoreMiddlewares(
 		}
 	}
 
+	// Tool filter middlewares (conditionally present)
+	middlewareConfigs = addToolFilterMiddlewares(middlewareConfigs, toolsFilter, toolsOverride)
+
 	// MCP Parser middleware (always present)
 	mcpParserParams := mcp.ParserMiddlewareParams{}
 	if mcpParserConfig, err := types.NewMiddlewareConfig(mcp.ParserMiddlewareType, mcpParserParams); err == nil {
 		middlewareConfigs = append(middlewareConfigs, *mcpParserConfig)
-	}
-
-	// Usage metrics middleware (if enabled)
-	if usagemetrics.ShouldEnableMetrics(disableUsageMetrics) {
-		usageMetricsParams := usagemetrics.MiddlewareParams{}
-		if usageMetricsConfig, err := types.NewMiddlewareConfig(usagemetrics.MiddlewareType, usageMetricsParams); err == nil {
-			middlewareConfigs = append(middlewareConfigs, *usageMetricsConfig)
-		}
 	}
 
 	return middlewareConfigs

@@ -43,9 +43,10 @@ When configured together, the effective order is:
 2. Authentication
 3. Token exchange and related auth middleware, when configured
 4. MCP parsing
-5. Mutating webhooks
-6. Validating webhooks
-7. Telemetry and authorization middleware
+5. Telemetry (its request span covers the webhooks, so requests they deny are recorded)
+6. Mutating webhooks
+7. Validating webhooks
+8. Authorization
 
 Multiple webhook definitions of the same type run in configuration order. When multiple `--webhook-config` files are provided, later files override earlier webhook definitions with the same `name`.
 
@@ -1898,7 +1899,7 @@ The middleware chain execution order is critical and controlled by the order in 
 - Token Exchange must come after Upstream Swap if both are used (can further transform the upstream IdP token)
 - Tool filters should come before MCP Parser to operate on raw requests
 - MCP Parser must come before Authorization (provides structured MCP data)
-- Instructions must come after the MCP Parser, whose parse names the `initialize` and `server/discover` requests whose results it rewrites. On the CLI flag path, `addCoreMiddlewares` adds Usage Metrics right after the parser when it is enabled, so there Instructions follows Usage Metrics
+- Instructions must come after the MCP Parser, whose parse names the `initialize` and `server/discover` requests whose results it rewrites
 - Telemetry must come before Rate Limiting so the limiter can annotate the active request span; telemetry finalizes MCP names, attributes, and metrics after downstream processing from the shared parsed-request holder
 - Rate Limiting must come before webhooks so rejected traffic does not invoke outbound webhook requests
 - Mutating webhooks must come before Validating webhooks and before Authorization, so policy evaluation sees the patched request
@@ -1907,7 +1908,7 @@ The middleware chain execution order is critical and controlled by the order in 
 - OBO comes after Header Forward and before Recovery, so it has the final say on the outbound `Authorization` header; it needs the identity the Authentication Middleware publishes, which is why the operator requires `oidcConfigRef` alongside an `obo` config
 - Recovery is always last in config, making it the innermost wrapper (the chain wraps in reverse config order, so the first entry is the outermost and runs first)
 - Body-size limit and Origin validation stay OUTSIDE audit: oversized bodies must be rejected before audit buffers request data, and origin validation is a pre-auth DNS-rebind guard. The transparent proxy's `Connection` header check (see [Client `Connection` header](#client-connection-header)) runs before all of them. Their rejections (400/413/403) are the only ones not audited.
-- The list above (steps 1-17) describes the operator/proxyrunner path (`PopulateMiddlewareConfigs` in `pkg/runner/middleware.go`). The CLI flag path (`WithMiddlewareFromFlags` in `pkg/runner/config_builder.go`) has no rate limiting at all, and orders Usage Metrics before the webhooks rather than after (see the comment in `WithMiddlewareFromFlags`) — both paths still run Mutating before Validating webhooks and both before Authorization.
+- The list above (steps 1-17) describes the operator/proxyrunner path (`PopulateMiddlewareConfigs` in `pkg/runner/middleware.go`). The CLI flag path (`WithMiddlewareFromFlags` in `pkg/runner/config_builder.go`) builds the same order, without rate limiting and the other steps it has no flags for
 
 ### Rate-limited methods
 

@@ -22,8 +22,10 @@ import (
 	"github.com/stacklok/toolhive/pkg/authserver"
 	"github.com/stacklok/toolhive/pkg/authserver/server/registration"
 	"github.com/stacklok/toolhive/pkg/authz"
+	"github.com/stacklok/toolhive/pkg/bodylimit"
 	appconfig "github.com/stacklok/toolhive/pkg/config"
 	"github.com/stacklok/toolhive/pkg/mcp"
+	"github.com/stacklok/toolhive/pkg/mcp/instructions"
 	"github.com/stacklok/toolhive/pkg/networking"
 	"github.com/stacklok/toolhive/pkg/telemetry"
 	"github.com/stacklok/toolhive/pkg/transport/types"
@@ -478,7 +480,7 @@ func TestAddCoreMiddlewares_TokenExchangeIntegration(t *testing.T) {
 
 		var mws []types.MiddlewareConfig
 		// OIDC config can be empty for this unit test since we're only testing token-exchange behavior.
-		mws = addCoreMiddlewares(mws, &auth.TokenValidatorConfig{}, nil, "", false)
+		mws = addCoreMiddlewares(mws, &auth.TokenValidatorConfig{}, nil, "", nil, nil)
 
 		// Expect only auth + mcp parser when token-exchange config == nil
 		assert.Equal(t, auth.MiddlewareType, mws[0].Type, "first middleware should be auth")
@@ -506,7 +508,7 @@ func TestAddCoreMiddlewares_TokenExchangeIntegration(t *testing.T) {
 			// ExternalTokenHeaderName not required for replace strategy
 		}
 
-		mws = addCoreMiddlewares(mws, &auth.TokenValidatorConfig{}, teCfg, "", false)
+		mws = addCoreMiddlewares(mws, &auth.TokenValidatorConfig{}, teCfg, "", nil, nil)
 
 		// Expect auth, token-exchange, then mcp parser — verify correct order and count.
 		assert.Equal(t, auth.MiddlewareType, mws[0].Type, "first middleware should be auth")
@@ -1992,6 +1994,60 @@ func TestWithMiddlewareFromFlags_AuditWrapsChain(t *testing.T) {
 		"audit wraps the parser; parsed MCP data flows back via mcp.ParsedRequestHolder")
 	assert.Less(t, auditIdx, authzIdx,
 		"audit must wrap authz so authorization denials (403) are audited")
+}
+
+// TestMiddlewareOrder_SameOnBothPaths builds the chain for the same settings as
+// the operator does (PopulateMiddlewareConfigs) and as thv run does
+// (WithMiddlewareFromFlags) and compares the order. The body limit is left out:
+// Runner.Run adds it on the CLI path.
+func TestMiddlewareOrder_SameOnBothPaths(t *testing.T) {
+	t.Parallel()
+
+	settings := func() *RunConfig {
+		hooks := []webhook.Config{{Name: "hook", URL: "http://example.com", Timeout: webhook.DefaultTimeout}}
+		return &RunConfig{
+			Name:                "test-server",
+			Transport:           types.TransportTypeStreamableHTTP,
+			OIDCConfig:          &auth.TokenValidatorConfig{Issuer: "https://issuer.example.com"},
+			TokenExchangeConfig: &tokenexchange.Config{TokenURL: "https://issuer.example.com/token"},
+			ToolsFilter:         []string{"tool"},
+			Instructions:        &instructions.Config{Value: "policy"},
+			TelemetryConfig:     &telemetry.Config{},
+			MutatingWebhooks:    hooks,
+			ValidatingWebhooks:  hooks,
+			AuthzConfig:         &authz.Config{},
+			AuditConfig:         &audit.Config{},
+		}
+	}
+
+	fromOperator := settings()
+	require.NoError(t, PopulateMiddlewareConfigs(fromOperator))
+
+	fromFlags := settings()
+	require.NoError(t, WithMiddlewareFromFlags(
+		fromFlags.OIDCConfig,
+		fromFlags.TokenExchangeConfig,
+		fromFlags.ToolsFilter,
+		fromFlags.ToolsOverride,
+		fromFlags.TelemetryConfig,
+		writeCedarConfigFile(t),
+		true, // enableAudit
+		"",   // auditConfigPath
+		fromFlags.Name,
+		fromFlags.Transport.String(),
+		appconfig.NewDefaultProvider().GetConfig().DisableUsageMetrics,
+	)(&runConfigBuilder{config: fromFlags}))
+
+	order := func(config *RunConfig) []string {
+		var names []string
+		for _, mw := range config.MiddlewareConfigs {
+			if mw.Type != bodylimit.MiddlewareType {
+				names = append(names, mw.Type)
+			}
+		}
+		return names
+	}
+	assert.Equal(t, order(fromOperator), order(fromFlags))
 }
 
 // TestWithAdditionalMiddlewareConfigs verifies the generic injected-middleware
