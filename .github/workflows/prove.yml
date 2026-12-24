@@ -1,0 +1,75 @@
+# Runs the checks for this change on GitHub's free runners. It stays in the fork:
+# the branch without the prove/ prefix is the one to open a pull request from.
+name: prove
+
+on:
+  push:
+    branches: ["prove/**"]
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM: https://github.com/stacklok/toolhive
+  BASE: 651f3fe6aaac6a77c608fc207ff128709ae5381a
+  NEW_TESTS: ^(TestMiddlewareDetectsJSONRPCErrorsInEventStreams|TestToolCall_ErrorOverSSEAudited)$
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  with-the-fix:
+    name: Tests pass with the fix
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build everything
+        run: go build ./...
+      - name: The new tests
+        run: go test ./pkg/audit/ ./pkg/transport/proxy/streamable/ -run "$NEW_TESTS" -race -count=1 -v
+      - name: The packages around them
+        run: go test ./pkg/audit/... ./pkg/transport/... ./test/importguard/... -race -count=1
+
+  without-the-fix:
+    name: The new tests fail without the fix
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Put the code back as it is on main, and keep the new tests
+        run: |
+          git fetch --depth=1 "$UPSTREAM" "$BASE"
+          git checkout FETCH_HEAD -- pkg/audit/auditor.go
+          git diff --cached --stat
+      - name: Run the new tests, which must fail
+        run: |
+          go test ./pkg/audit/ ./pkg/transport/proxy/streamable/ -run "$NEW_TESTS" -count=1 2>&1 | tee out.txt || true
+          grep -e '--- FAIL: TestMiddlewareDetectsJSONRPCErrorsInEventStreams' out.txt
+          grep -e '--- FAIL: TestToolCall_ErrorOverSSEAudited' out.txt
+
+  lint:
+    uses: ./.github/workflows/lint.yml
+
+  codegen:
+    uses: ./.github/workflows/verify-gen.yml
+
+  docs:
+    uses: ./.github/workflows/verify-docgen.yml
+
+  license-headers:
+    uses: ./.github/workflows/license-headers.yml
+
+  spellcheck:
+    uses: ./.github/workflows/spellcheck.yml
