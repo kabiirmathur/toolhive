@@ -1,0 +1,100 @@
+# Runs the checks for this change on GitHub's free runners. It stays in the fork:
+# the branch without the prove/ prefix is the one to open a pull request from.
+name: prove
+
+on:
+  push:
+    branches: ["prove/**"]
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM: https://github.com/stacklok/toolhive
+  BASE: 2014339916e94a2f22fcfdae3582e82baa0ec2a3
+  NEW_TESTS: ^(TestMiddlewareRecordApplicationErrorMessage)$
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  with-the-fix:
+    name: Tests pass with the fix
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build everything
+        run: go build ./...
+      - name: The new tests
+        run: go test ./pkg/audit/ -run "$NEW_TESTS" -race -count=1 -v
+      - name: The packages around them
+        run: go test ./pkg/audit/... ./pkg/vmcp/config/... ./pkg/runner/... ./cmd/thv-operator/api/... -race -count=1
+
+  without-the-fix:
+    name: The new tests fail without the fix
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Put the code back as it is on main, and keep the new tests
+        run: |
+          git fetch --depth=1 "$UPSTREAM" "$BASE"
+          git checkout FETCH_HEAD -- pkg/audit/auditor.go pkg/audit/config.go pkg/audit/zz_generated.deepcopy.go
+          git diff --cached --stat
+      - name: Run the new tests, which must fail
+        run: |
+          go test ./pkg/audit/ -run "$NEW_TESTS" -count=1 2>&1 | tee out.txt || true
+          grep -e '--- FAIL: TestMiddlewareRecordApplicationErrorMessage/false ' out.txt
+          grep -e '--- FAIL: TestMiddlewareRecordApplicationErrorMessage/false,_streamed' out.txt
+
+  crds:
+    name: Deepcopy, CRDs and their docs are up to date
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3.0.0
+        with:
+          version: 3.44.1
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Generate them again
+        run: task operator-generate operator-manifests crdref-gen
+      - name: Nothing may have changed
+        run: git diff --exit-code
+      - name: The CRD chart still fits in a Helm release
+        run: deploy/charts/operator-crds/hack/check-release-size.sh
+
+  lint:
+    uses: ./.github/workflows/lint.yml
+
+  codegen:
+    uses: ./.github/workflows/verify-gen.yml
+
+  docs:
+    uses: ./.github/workflows/verify-docgen.yml
+
+  license-headers:
+    uses: ./.github/workflows/license-headers.yml
+
+  spellcheck:
+    uses: ./.github/workflows/spellcheck.yml
+
+  sdk:
+    uses: ./.github/workflows/sdk-go.yml
